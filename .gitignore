@@ -2,3 +2,4 @@
 .DS_Store
 Thumbs.db
 *.tmp
+.agent/plugins/nevolgame-hud/node_modules/

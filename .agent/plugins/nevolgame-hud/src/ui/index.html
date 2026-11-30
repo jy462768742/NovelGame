@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>无限盲盒 · 冒险手账</title>
+  <style>/* __INLINE_CSS__ */</style>
+</head>
+<body>
+  <div id="app" class="hud-shell">
+    <header class="hud-header">
+      <div class="header-top">
+        <div class="identity-group">
+          <span id="player-name" class="player-name">旅人</span>
+          <span id="badge-total-turn" class="turn-pill turn-pill-primary">总第 1 回合</span>
+          <span id="badge-session-turn" class="turn-pill">本窗第 0 轮</span>
+        </div>
+        <button id="btn-refresh" type="button" class="icon-btn" title="同步最新手账">
+          <span id="sync-dot" class="sync-dot" aria-hidden="true"></span>
+          <span>刷新</span>
+        </button>
+      </div>
+
+      <div class="meta-row">
+        <div class="meta-text">
+          <span id="meta-time">待同步</span>
+          <span class="sep">·</span>
+          <span id="meta-weather">—</span>
+          <span class="sep">·</span>
+          <span id="meta-location">未知地点</span>
+        </div>
+        <div class="money-pill">
+          <span class="money-label">盘缠</span>
+          <span id="meta-money" class="money-value">无</span>
+        </div>
+      </div>
+
+      <div id="vitals-strip" class="vitals-strip" aria-label="当前体感"></div>
+    </header>
+
+    <nav class="tab-bar" role="tablist" aria-label="手账分页">
+      <button type="button" role="tab" class="tab-btn active" data-tab="bag" aria-selected="true">
+        行囊 <span id="count-bag" class="tab-count">0</span>
+      </button>
+      <button type="button" role="tab" class="tab-btn" data-tab="npcs" aria-selected="false">
+        人物 <span id="count-npcs" class="tab-count">0</span>
+      </button>
+      <button type="button" role="tab" class="tab-btn" data-tab="notes" aria-selected="false">
+        手记 <span id="count-notes" class="tab-count">0</span>
+      </button>
+      <button type="button" role="tab" class="tab-btn" data-tab="vitals" aria-selected="false">
+        状态·足迹
+      </button>
+    </nav>
+
+    <main class="panel-area">
+      <!-- 行囊 -->
+      <section id="panel-bag" class="panel active" role="tabpanel">
+        <div id="bag-filters" class="chip-row"></div>
+        <div id="list-bag" class="card-list"></div>
+        <div id="bag-note-box" class="note-banner hidden"></div>
+      </section>
+
+      <!-- 人物 -->
+      <section id="panel-npcs" class="panel" role="tabpanel">
+        <div class="filter-bar">
+          <input id="search-npcs" type="search" class="search-input" placeholder="搜索人物名、身份或地点…" />
+          <button id="toggle-nearby" type="button" class="filter-chip">仅看附近</button>
+        </div>
+        <div id="list-npcs" class="card-list"></div>
+      </section>
+
+      <!-- 手记 -->
+      <section id="panel-notes" class="panel" role="tabpanel">
+        <div class="filter-bar">
+          <input id="search-notes" type="search" class="search-input" placeholder="搜索线索、传闻或旧事…" />
+        </div>
+        <div id="notes-filters" class="chip-row"></div>
+        <div id="list-notes" class="card-list"></div>
+      </section>
+
+      <!-- 状态与足迹 -->
+      <section id="panel-vitals" class="panel" role="tabpanel">
+        <div class="section-heading">当前体感与资质</div>
+        <div id="list-status" class="card-list"></div>
+        <div class="section-heading spaced">已踏足之地</div>
+        <div id="list-places" class="card-list"></div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <script>/* __INLINE_JS__ */</script>
+</body>
+</html>

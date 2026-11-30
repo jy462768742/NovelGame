@@ -20,15 +20,13 @@ description: 无限盲盒穿越引擎核心裁判规则（防剧透、开放沙�
 
 ## 3. 轻量高速回合推进
 1. **日常探索与对话（主 DM 单步直出）**：
-   - 静默读取 `.gm_secret/state.md`（按需查阅 `.gm_secret/world_bible.md` 与 `.gm_secret/npcs.md`）。
+   - **免重复读盘（同窗零浪费）**：仅在**新开对话窗首轮**或 **`/compact` 压缩上下文后的首轮**，调用 1 次 `load_gm_context` 工具一次性读取 `.gm_secret/state.md` 与 `.gm_secret/critic_state.md` 头部统计（按需附带 `include_world` / `include_npcs`）。**同一对话窗的后续回合严禁重复读盘**，直接依据上一轮 `sync_turn` 返回的《GM 精准回执》推演即可。
    - 由主 DM 直接依据各在场 NPC 的性格、短期动机、人际纠葛与**信息盲区**，各自独立推演他们对玩家言行的真实反应，**不再每回合强制派生多个子 Agent**，确保秒级响应。
-   - **增量极简更新**：
-     - 更新 `.gm_secret/state.md` 优先使用**局部编辑（只改发生变化的字段/行）**，严禁每回合整篇覆写，减少对话工具历史冗余。
-     - **回合数双计数铁律（防漏加）**：以 `.gm_secret/state.md` 顶部的 `累计回合数` 为整局唯一基准。每次玩家做出**正式游戏行动并推进剧情**时，必须将 `.gm_secret/state.md` 的 `累计回合数` 严格 `+1`（同步更新 `.gm_secret/critic_state.md` 的累计回合数），并令当前对话窗的 `sessionTurn` 严格 `+1`。若玩家在新对话窗仅发送“继续存档/回顾前情”而未采取新行动，则 `totalTurn` 保持存档值不变、`sessionTurn` 记为 `0`；若新对话窗直接发出正式行动，则 `totalTurn` 在存档值上 `+1`、`sessionTurn` 记为 `1`（`/compact` 压缩后下一轮正式行动亦将 `sessionTurn` 重置为 `1`）。局外讨论引擎规则时不递增、不渲染 HUD。
-     - `my_journal/notes.md` 保持**极简要点账本**格式：每回合仅追加 1~3 条短句（时间地点、银钱/物品增减、亲闻关键情报，未证实标注“据某人所说”），不复述剧情正文。
-     - 仅当产生新人物、关键情报变动或新地点时，才同步更新 `npcs.md` 或 `world_bible.md`。
-     - **隐藏评委静默打分（控制上下文开销）**：依据 `.agent/hidden/bookworm-judge.md` 以老书虫评委“墨评”视角静默评估本回合抉择。平时仅读取 `.gm_secret/critic_state.md` 头部统计区（前 20 行）即可，不重读全部历史流水；更新时用局部编辑修改顶部汇总，并在末尾追加 1~2 行本回合简评。若跨过阈值且冷却就绪，将对应随机事件自然融入下一回合或当下局势，严禁泄露任何数值与评委信息。
-   - **渲染轻量 HUD**：更新完游戏文件后，按第 6 节要求生成/更新 `hud.html` 并内嵌在回复末尾，停下等待玩家下一步抉择。
+   - **单次原子状态提交（`sync_turn`）**：
+     - 推演完成后，**每回合仅调用 1 次 `sync_turn` 工具**（`advance_turn: true`），只传入本回合发生变化的增量字段（`time`/`weather`/`location`/`money`/`bag_add`/`bag_remove`/`npcs_upsert`/`notes_add`/`status_set`/`places_upsert`、`state_patch` 与 `critic` 评价及六维 `deltas`）。Server 会毫秒级同步更新 `hud_state.json`、`notes.md`、`state.md`、`critic_state.md` 并自动刷新右侧边栏常驻「冒险手账」，同时返回下一回合《GM 精准回执》。
+     - **回合数双计数铁律（防漏加）**：`sync_turn` 会自动以 `.gm_secret/state.md` 顶部的 `累计回合数` 为唯一基准严格 `+1`，并同步递增本窗 `sessionTurn`。若玩家在新对话窗仅发送“继续存档/回顾前情”而未采取新行动，则调用 `load_gm_context({ reset_session_turn: true })` 并调用 `sync_turn({})` 唤起手账（`totalTurn` 不变、`sessionTurn` 归 `0`）；若新对话窗直接发出正式行动，则先调 `load_gm_context({ reset_session_turn: true })`，再于本回合行动结束时调用 `sync_turn({ advance_turn: true, ... })` 使 `totalTurn +1`、`sessionTurn` 为 `1`。局外讨论引擎规则时不调用 `sync_turn`、不递增回合数。
+     - **零散长文本按需写入**：仅当产生全新深层 NPC 设定或拓展远方新区域时，才额外局部更新 `npcs.md` 或 `world_bible.md`；`my_journal/notes.md` 与评委打分/阈值冷却全部由 `sync_turn` 自动增量同步。
+     - **隐藏评委阈值融入**：若 `sync_turn` 返回的《GM 精准回执》提示某高/低阈值事件已跨过且冷却就绪，将其自然融入下一回合环境或人物行动中，并可在下一回合 `critic.triggered_events` 中登记以触发 5 回合冷却，严禁泄露任何数值与评委信息。
 2. **按日归档与后台暗线推演（按需触发）**：
    - 每逢游戏内**过夜（过完一整日）**、**长途赶路/切换大区域**或玩家引发**重大势力事件**时，顺手做一次轻量整理与暗线推演：
      - 推演视野之外的势力摩擦与远方 NPC 动向（可直接推演，或视复杂度派生 1 个轻量子 Agent 协助），静默更新 `.gm_secret/state.md` 与 `npcs.md`；需要时亦可派生轻量评委子 Agent 复审近期暗值并埋入长线事件钩子。
@@ -43,10 +41,8 @@ description: 无限盲盒穿越引擎核心裁判规则（防剧透、开放沙�
 只有当玩家角色**确认死亡**，或玩家明确输入**“结束本局并揭秘”**时，才解除剧透封印：
 - 读取 `.gm_secret/` 全部文件（含 `.gm_secret/critic_state.md` 全文），输出一份《全知复盘报告》：揭露世界真实设定与势力格局、各核心 NPC 的隐藏身份与真实算盘、幕后暗线演化、老书虫评委全程毒舌短评与隐藏数值轨迹，以及玩家行动引发的蝴蝶效应或真正死因。
 
-## 6. 玩家可见轻量 HUD 交互界面
-**每次正式游戏回合回复末尾都必须渲染并内嵌 HUD，不可省略**（仅在玩家讨论引擎规则、架构或工具等局外问题时跳过）：
-- **合规渲染规范（防 CSP 拦截与样式崩坏）**：遵循 `generative_ui` 技能规范，将 `hud.html` 写入当前会话的 Artifact 目录（设置 `ArtifactMetadata` 为 `UserFacing: true`、`RequestFeedback: false`），必须仅引用内置白名单 Tailwind 脚本 `https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js` 及宿主语义主题变量（`var(--foreground)`、`var(--card)`、`var(--card-border)`、`var(--border)`、`var(--muted-foreground)`、`var(--primary)`、`var(--primary-foreground)`、`var(--warning)`），保持透明底色、紧凑高度远小于 450px（严禁 `h-screen` / `100vh`），并在回复最后附上 `<agent-embed src="file:///<当前会话Artifact目录>/hud.html"></agent-embed>`。
-- **模板与数据分离（节省 80%+ 上下文）**：
-  - **本会话首次渲染**：读取 `.agent/templates/hud-template.html`，以其完整骨架写入当前会话 Artifact 目录的 `hud.html`，仅替换其中 `/* HUD_DATA_START */` 至 `/* HUD_DATA_END */` 之间的 `HUD_DATA` 为本回合数据。
-  - **同一会话后续回合**：**严禁整篇覆写 `hud.html`**，只用 `edit_file` 局部替换 `/* HUD_DATA_START */` 与 `/* HUD_DATA_END */` 之间的 `HUD_DATA` 对象即可；每次更新必须同步刷新 `sessionTurn`（本窗轮数）和 `totalTurn`（总回合数，与 `.gm_secret/state.md` 的 `累计回合数` 严格一致），严禁漏改。
-- **严格防剧透**：`HUD_DATA` 内展示的一切文字（本窗轮数、总回合数、时间地点、盘缠、`bag`、`notes`、`npcs`、`status`）**只许包含玩家角色已知的客观事实**（同步自 `my_journal/notes.md` 与已公开物品/身体体感），绝不可出现任何隐藏数值、评委评语、NPC 真名/秘密或未探索设定。
+## 6. 玩家可见侧边栏 HUD 界面（MCP App）
+**默认通过 `nevolgame-hud` 插件驱动右侧边栏常驻「冒险手账」，每回合回复正文不再生成或内嵌 `<agent-embed>` `hud.html`**：
+- **自动同步刷新**：每次正式游戏回合调用 `sync_turn(advance_turn: true, ...)` 后，Server 会原子更新 `my_journal/hud_state.json` 并自动刷新右侧边栏面板；玩家也可随时从侧边栏 `+` 菜单打开「冒险手账」。
+- **严格防剧透**：传给 `sync_turn`（`time`、`weather`、`location`、`money`、`bag_add`、`npcs_upsert`、`notes_add`、`status_set`、`places_upsert`）及 `reset_hud` 的任何字段**只许包含玩家角色已知的客观事实**，绝不可将隐藏数值、评委评语、NPC 真名/隐藏动机或未探索设定混入公开 HUD 字段（隐藏评委内容仅走 `critic` 参数，物理隔离于 `hud_state.json` 之外）。
+- **未加载插件时的兜底**：仅当当前会话确实无法调用 `sync_turn` 工具时，才临时在回复末尾附上一行极简纯 Markdown 状态条（`时间 · 地点 · 盘缠 · 体感`），绝不强求每回合手写整份 HTML。
