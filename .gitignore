@@ -1,3 +1,4 @@
-# Ignore per-game runtime saves and secret DM state
-.gm_secret/
-my_journal/
+# OS / Editor temporary files
+.DS_Store
+Thumbs.db
+*.tmp

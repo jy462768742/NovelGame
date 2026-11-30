@@ -1,8 +1,10 @@
 {
     "files.exclude": {
-        "**/.gm_secret": true
+        "**/.gm_secret": true,
+        "**/.agent/hidden": true
     },
     "search.exclude": {
-        "**/.gm_secret": true
+        "**/.gm_secret": true,
+        "**/.agent/hidden": true
     }
 }

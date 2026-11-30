@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0">
+  <div class="py-1.5 space-y-2 text-xs">
+    <!-- 顶部状态栏 -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+      <div class="flex flex-wrap items-center gap-2">
+        <span id="hud-session-turn" class="px-2 py-0.5 rounded font-medium bg-[var(--primary)] text-[var(--primary-foreground)] tabular-nums">本窗第 1 轮</span>
+        <span id="hud-total-turn" class="px-2 py-0.5 rounded font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] tabular-nums">总第 1 回合</span>
+        <span id="hud-time" class="font-medium text-[var(--foreground)]"></span>
+        <span class="text-[var(--muted-foreground)]">·</span>
+        <span id="hud-location" class="text-[var(--muted-foreground)]"></span>
+      </div>
+      <div class="font-mono tabular-nums font-medium text-[var(--foreground)]">
+        盘缠：<span id="hud-money" class="text-[var(--warning)]"></span>
+      </div>
+    </div>
+
+    <!-- 功能抽屉按钮组 -->
+    <div class="flex flex-wrap items-center gap-1.5" role="tablist">
+      <button type="button" data-tab="bag" class="tab-btn px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)] transition-colors cursor-pointer">
+        个人物品 (<span id="count-bag">0</span>)
+      </button>
+      <button type="button" data-tab="notes" class="tab-btn px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)] transition-colors cursor-pointer">
+        见闻手记
+      </button>
+      <button type="button" data-tab="npcs" class="tab-btn px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)] transition-colors cursor-pointer">
+        结识人物 (<span id="count-npcs">0</span>)
+      </button>
+      <button type="button" data-tab="status" class="tab-btn px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)] transition-colors cursor-pointer">
+        身体状态
+      </button>
+    </div>
+
+    <!-- 展开面板（默认收起，点击切换，高度紧凑） -->
+    <div id="drawer" class="hidden rounded border border-[var(--card-border)] bg-[var(--card)] p-2.5 space-y-1.5 leading-relaxed">
+      <div id="panel-bag" class="panel hidden space-y-1">
+        <div class="font-medium text-[var(--foreground)]">随身物件</div>
+        <ul id="list-bag" class="space-y-1 text-[var(--muted-foreground)] list-disc pl-4"></ul>
+        <div id="bag-note" class="hidden pt-1 text-[var(--muted-foreground)] border-t border-[var(--border)]"></div>
+      </div>
+
+      <div id="panel-notes" class="panel hidden space-y-1">
+        <div class="font-medium text-[var(--foreground)]">见闻线索摘要</div>
+        <ul id="list-notes" class="space-y-1 text-[var(--muted-foreground)] list-disc pl-4"></ul>
+      </div>
+
+      <div id="panel-npcs" class="panel hidden space-y-1">
+        <div class="font-medium text-[var(--foreground)]">已知人物</div>
+        <ul id="list-npcs" class="space-y-1 text-[var(--muted-foreground)] list-disc pl-4"></ul>
+      </div>
+
+      <div id="panel-status" class="panel hidden space-y-1">
+        <div class="font-medium text-[var(--foreground)]">当前体感</div>
+        <ul id="list-status" class="space-y-1 text-[var(--muted-foreground)] list-disc pl-4"></ul>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /* HUD_DATA_START */
+    const HUD_DATA = {
+      sessionTurn: 1,
+      totalTurn: 1,
+      time: "待更新",
+      location: "未知地点",
+      money: "无",
+      bag: [{ name: "示例物品", desc: "说明" }],
+      bagNote: "",
+      notes: [{ label: "要点", text: "暂无线索" }],
+      npcs: [{ name: "暂无", desc: "尚未结识人物" }],
+      status: [{ label: "体感", text: "正常" }]
+    };
+    /* HUD_DATA_END */
+
+    function renderLabeledList(containerId, items, keyField, textField) {
+      const ul = document.getElementById(containerId);
+      ul.replaceChildren();
+      items.forEach(item => {
+        const li = document.createElement('li');
+        const label = document.createElement('span');
+        label.className = 'text-[var(--foreground)]';
+        label.textContent = item[keyField];
+        li.appendChild(label);
+        if (item[textField]) {
+          li.appendChild(document.createTextNode('：' + item[textField]));
+        }
+        ul.appendChild(li);
+      });
+    }
+
+    const sessionTurn = HUD_DATA.sessionTurn ?? HUD_DATA.turn ?? 1;
+    const totalTurn = HUD_DATA.totalTurn ?? HUD_DATA.turn ?? 1;
+    document.getElementById('hud-session-turn').textContent = '本窗第 ' + sessionTurn + ' 轮';
+    document.getElementById('hud-total-turn').textContent = '总第 ' + totalTurn + ' 回合';
+    document.getElementById('hud-time').textContent = HUD_DATA.time;
+    document.getElementById('hud-location').textContent = HUD_DATA.location;
+    document.getElementById('hud-money').textContent = HUD_DATA.money;
+    document.getElementById('count-bag').textContent = HUD_DATA.bag.length;
+    document.getElementById('count-npcs').textContent = HUD_DATA.npcs.length;
+
+    renderLabeledList('list-bag', HUD_DATA.bag, 'name', 'desc');
+    renderLabeledList('list-notes', HUD_DATA.notes, 'label', 'text');
+    renderLabeledList('list-npcs', HUD_DATA.npcs, 'name', 'desc');
+    renderLabeledList('list-status', HUD_DATA.status, 'label', 'text');
+
+    const bagNoteEl = document.getElementById('bag-note');
+    if (HUD_DATA.bagNote) {
+      bagNoteEl.textContent = HUD_DATA.bagNote;
+      bagNoteEl.classList.remove('hidden');
+    }
+
+    const buttons = document.querySelectorAll('.tab-btn');
+    const drawer = document.getElementById('drawer');
+    const panels = document.querySelectorAll('.panel');
+    let activeTab = null;
+
+    buttons.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.tab;
+        if (activeTab === target) {
+          activeTab = null;
+          drawer.classList.add('hidden');
+          panels.forEach(p => p.classList.add('hidden'));
+          buttons.forEach(b => b.classList.remove('border-[var(--primary)]', 'text-[var(--primary)]', 'font-medium'));
+          return;
+        }
+        activeTab = target;
+        drawer.classList.remove('hidden');
+        panels.forEach(p => p.classList.toggle('hidden', p.id !== 'panel-' + target));
+        buttons.forEach(b => {
+          const isCurrent = b.dataset.tab === target;
+          b.classList.toggle('border-[var(--primary)]', isCurrent);
+          b.classList.toggle('text-[var(--primary)]', isCurrent);
+          b.classList.toggle('font-medium', isCurrent);
+        });
+      });
+    });
+  </script>
+</body>
+</html>
