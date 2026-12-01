@@ -45,4 +45,4 @@ description: 无限盲盒穿越引擎核心裁判规则（防剧透、开放沙�
 **默认通过 `nevolgame-hud` 插件驱动右侧边栏常驻「冒险手账」，每回合回复正文不再生成或内嵌 `<agent-embed>` `hud.html`**：
 - **自动同步刷新**：每次正式游戏回合调用 `sync_turn(advance_turn: true, ...)` 后，Server 会原子更新 `my_journal/hud_state.json` 并自动刷新右侧边栏面板；玩家也可随时从侧边栏 `+` 菜单打开「冒险手账」。
 - **严格防剧透**：传给 `sync_turn`（`time`、`weather`、`location`、`money`、`bag_add`、`npcs_upsert`、`notes_add`、`status_set`、`places_upsert`）及 `reset_hud` 的任何字段**只许包含玩家角色已知的客观事实**，绝不可将隐藏数值、评委评语、NPC 真名/隐藏动机或未探索设定混入公开 HUD 字段（隐藏评委内容仅走 `critic` 参数，物理隔离于 `hud_state.json` 之外）。
-- **未加载插件时的兜底**：仅当当前会话确实无法调用 `sync_turn` 工具时，才临时在回复末尾附上一行极简纯 Markdown 状态条（`时间 · 地点 · 盘缠 · 体感`），绝不强求每回合手写整份 HTML。
+- **未加载插件时的兜底与防静默降级**：若当前对话窗确实无法调用 `sync_turn` / `load_gm_context` 工具（例如拉取代码或更新插件后仍停留在旧对话窗），**必须在回复开头或末尾简短提醒玩家**「当前窗口尚未挂载 `nevolgame-hud` 侧边栏插件，建议新开一个空白对话窗以启用单步极速同步与常驻手账」，严禁悄无声息地退化为每回合十几次零散 `edit_file`；若玩家仍要求在当前窗继续，则临时将更新压缩为最少次数，并在回复末尾附上一行极简纯 Markdown 状态条（`时间 · 地点 · 盘缠 · 体感`），绝不手写整份 HTML。

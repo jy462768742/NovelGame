@@ -7,7 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.join(__dirname, 'dist');
 fs.mkdirSync(distDir, { recursive: true });
 
-// 1. Build MCP Server (Node ESM, external node_modules)
+// 1. Build self-contained MCP Server (Node ESM, zero external node_modules at runtime)
 await esbuild.build({
   entryPoints: [path.join(__dirname, 'src', 'server.ts')],
   outfile: path.join(distDir, 'server.mjs'),
@@ -15,7 +15,10 @@ await esbuild.build({
   platform: 'node',
   target: 'node20',
   format: 'esm',
-  packages: 'external',
+  minify: true,
+  banner: {
+    js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
+  },
   sourcemap: false,
 });
 
