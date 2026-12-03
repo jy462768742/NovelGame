@@ -85,6 +85,8 @@ export interface SyncTurnInput {
     comment?: string;
     deltas?: Partial<Record<StatKey | 'courage' | 'scheming' | 'affinity' | 'luck' | 'karma' | 'drama', number>>;
     triggered_events?: string[];
+    routine?: boolean;
+    region_shift?: boolean;
   };
 }
 
@@ -115,9 +117,15 @@ interface CooldownEntry {
   cooldownUntil: number;
 }
 
+type ThresholdCategory = 'passive' | 'fortune' | 'tension' | 'pressure';
+
 interface ThresholdDef {
   name: string;
-  passive?: boolean;
+  category: ThresholdCategory;
+  cooldownTurns: number;
+  priority: number;
+  hint: string;
+  onTrigger?: Partial<Record<StatKey, number>>;
   check: (s: Record<StatKey, number>) => boolean;
 }
 
@@ -139,18 +147,106 @@ const STAT_ALIAS: Record<string, StatKey> = {
 };
 
 const THRESHOLD_DEFS: ThresholdDef[] = [
-  { name: '机缘暗涌', check: (s) => s['气运'] >= 70 },
-  { name: '天命垂青', check: (s) => s['气运'] >= 85 },
-  { name: '险中富贵', check: (s) => s['胆魄'] >= 75 && s['劫数'] >= 45 },
-  { name: '鼠目寸光', check: (s) => s['胆魄'] <= 25 },
-  { name: '洞若观火', passive: true, check: (s) => s['城府'] >= 75 },
-  { name: '贵人相助', check: (s) => s['人缘'] >= 75 },
-  { name: '四面楚歌', check: (s) => s['人缘'] <= 25 },
-  { name: '暗流逼近', check: (s) => s['劫数'] >= 55 },
-  { name: '死劫临门', check: (s) => s['劫数'] >= 80 },
-  { name: '十死无生', check: (s) => s['劫数'] >= 95 },
-  { name: '江湖波澜', check: (s) => s['剧力'] <= 30 },
+  // 1. 资格/被动型（不扣分、无冷却，仅提供微妙描写质感）
+  {
+    name: '洞若观火',
+    category: 'passive',
+    cooldownTurns: 0,
+    priority: 10,
+    hint: '五感描写中可自然呈现更细微的人物微表情、器物破绽与潜台词',
+    check: (s) => s['城府'] >= 75,
+  },
+  // 2. 因果风险压力型（高优先预警；不因触发预警而白扣，随危机实际化解由负向劫数结算）
+  {
+    name: '十死无生',
+    category: 'pressure',
+    cooldownTurns: 5,
+    priority: 100,
+    hint: '多重因果已逼近合围；若世界因果成熟且主角无提前后手或强援，致命绝境随时爆发',
+    check: (s) => s['劫数'] >= 95,
+  },
+  {
+    name: '死劫临门',
+    category: 'pressure',
+    cooldownTurns: 5,
+    priority: 90,
+    hint: '高烈度致命危机已在暗处成形；若当前环境与仇怨逻辑契合，可爆发截杀、锁拿或重创危机',
+    check: (s) => s['劫数'] >= 80,
+  },
+  {
+    name: '暗流逼近',
+    category: 'pressure',
+    cooldownTurns: 5,
+    priority: 80,
+    hint: '视野外已有针对主角的祸事或杀机酝酿；若情理通顺，可自然给出感官或人情预警',
+    check: (s) => s['劫数'] >= 55,
+  },
+  // 3. 节奏/低位纠偏型
+  {
+    name: '江湖波澜',
+    category: 'tension',
+    cooldownTurns: 5,
+    priority: 70,
+    hint: '近期节奏趋于平缓，可自然飘来一则远方大传闻、街头插曲或过客带入的新线头（不强行按头，去留自便）',
+    onTrigger: { 剧力: 14 },
+    check: (s) => s['剧力'] <= 35,
+  },
+  {
+    name: '四面楚歌',
+    category: 'tension',
+    cooldownTurns: 6,
+    priority: 65,
+    hint: '若当地人情已损，坊间可传开不利流言、商铺抬价或熟人避见，关键处有人顺水推舟',
+    check: (s) => s['人缘'] <= 25,
+  },
+  {
+    name: '鼠目寸光',
+    category: 'tension',
+    cooldownTurns: 6,
+    priority: 60,
+    hint: '因近期过于保守避让，本可触及的线索或便宜可被旁人抢先截走，或遭势利者轻慢',
+    check: (s) => s['胆魄'] <= 25,
+  },
+  // 4. 机缘/人情兑现型（实际触发后消耗势能并视情况附带少量树大招风因果）
+  {
+    name: '险中富贵',
+    category: 'fortune',
+    cooldownTurns: 6,
+    priority: 55,
+    hint: '若当前正涉险境且因果契合，可出现高危高回报的突发截胡或捡漏契机；无合适场景则忽略',
+    onTrigger: { 气运: -10, 劫数: 3 },
+    check: (s) => s['胆魄'] >= 75 && s['劫数'] >= 45,
+  },
+  {
+    name: '天命垂青',
+    category: 'fortune',
+    cooldownTurns: 8,
+    priority: 50,
+    hint: '若当前场景与世界因果高度契合，可自然浮现一处高阶机缘钩子（仍需主角自行接住）；无合理因果则忽略',
+    onTrigger: { 气运: -22, 劫数: 4 },
+    check: (s) => s['气运'] >= 85,
+  },
+  {
+    name: '机缘暗涌',
+    category: 'fortune',
+    cooldownTurns: 6,
+    priority: 40,
+    hint: '若当前场景与世界逻辑契合，可自然浮现一处小奇遇或漏网线索；无合理因果则忽略',
+    onTrigger: { 气运: -14, 劫数: 2 },
+    check: (s) => s['气运'] >= 70,
+  },
+  {
+    name: '贵人相助',
+    category: 'fortune',
+    cooldownTurns: 7,
+    priority: 35,
+    hint: '若当地有结过善缘的熟人且情理通顺，对方可主动通风报信、让利或引荐门路；若身处陌生环境则忽略',
+    onTrigger: { 人缘: -6 },
+    check: (s) => s['人缘'] >= 75,
+  },
 ];
+
+const THRESHOLD_BY_NAME = new Map<string, ThresholdDef>(THRESHOLD_DEFS.map((d) => [d.name, d]));
 
 export function resolvePaths(workspaceRoot: string) {
   return {
@@ -417,37 +513,144 @@ function parseCriticCooldowns(content: string): CooldownEntry[] {
   return entries;
 }
 
+function clampStat(val: number): number {
+  return Math.max(0, Math.min(100, Math.round(val)));
+}
+
+function normalizeDelta(key: StatKey, current: number, rawDelta: number): number {
+  const clamped = Math.max(-10, Math.min(6, Math.round(rawDelta)));
+  if (clamped <= 0) return clamped;
+  // 风险压力（劫数）不做高位折减，避免高危阶段风险失真
+  if (key === '劫数') return clamped;
+  if (current >= 90) {
+    return clamped >= 5 ? 1 : 0;
+  }
+  if (current >= 75) {
+    return clamped >= 2 ? Math.floor(clamped / 2) : 0;
+  }
+  return clamped;
+}
+
+function evaluateThresholds(
+  stats: Record<StatKey, number>,
+  cooldownMap: Map<string, CooldownEntry>,
+  totalTurn: number
+): {
+  passiveDefs: ThresholdDef[];
+  readyDefs: ThresholdDef[];
+  coolingEvents: string[];
+  thresholdParts: string[];
+  chosenPermission: ThresholdDef | null;
+} {
+  const passiveDefs: ThresholdDef[] = [];
+  const readyDefs: ThresholdDef[] = [];
+  const coolingEvents: string[] = [];
+  const thresholdParts: string[] = [];
+
+  for (const def of THRESHOLD_DEFS) {
+    if (!def.check(stats)) continue;
+    if (def.category === 'passive') {
+      passiveDefs.push(def);
+      thresholdParts.push(`\`${def.name}（常驻生效）\``);
+      continue;
+    }
+    const cd = cooldownMap.get(def.name);
+    if (cd && cd.cooldownUntil > totalTurn) {
+      coolingEvents.push(`${def.name}(至第${cd.cooldownUntil}回合)`);
+      thresholdParts.push(`\`${def.name}（冷却中至第${cd.cooldownUntil}回合）\``);
+    } else {
+      readyDefs.push(def);
+      thresholdParts.push(`\`${def.name}（就绪）\``);
+    }
+  }
+
+  readyDefs.sort((a, b) => b.priority - a.priority);
+  const chosenPermission = readyDefs.length > 0 ? readyDefs[0] : null;
+  return { passiveDefs, readyDefs, coolingEvents, thresholdParts, chosenPermission };
+}
+
+function formatNarrativeGuidance(passiveDefs: ThresholdDef[], chosenPermission: ThresholdDef | null): string[] {
+  const lines: string[] = [];
+  if (passiveDefs.length > 0) {
+    lines.push(`- 叙事质感提示：${passiveDefs.map((d) => d.hint).join('；')}。`);
+  }
+  if (chosenPermission) {
+    lines.push(
+      `- 暗线可选许可：【${chosenPermission.name}】${chosenPermission.hint}。（仅在世界因果与场景契合时自然融入，并在融入回合的 critic.triggered_events 中登记「${chosenPermission.name}」；若无合理因果请直接忽略。）`
+    );
+  } else {
+    lines.push('- 暗线可选许可：无（按世界自然因果照常推进即可）。');
+  }
+  return lines;
+}
+
 function updateCriticMarkdown(
   workspaceRoot: string,
   totalTurn: number,
   input: SyncTurnInput
 ): {
   stats: Record<StatKey, number>;
-  readyEvents: string[];
-  passiveEvents: string[];
-  coolingEvents: string[];
+  passiveDefs: ThresholdDef[];
+  chosenPermission: ThresholdDef | null;
 } {
   const { criticMd } = resolvePaths(workspaceRoot);
   if (!fs.existsSync(criticMd)) {
     const fallbackStats = parseCriticStats('');
-    return { stats: fallbackStats, readyEvents: [], passiveEvents: [], coolingEvents: [] };
+    return { stats: fallbackStats, passiveDefs: [], chosenPermission: null };
   }
 
   let raw = fs.readFileSync(criticMd, 'utf8');
   const eol = detectEol(raw);
   const stats = parseCriticStats(raw);
   const deltaLogParts: string[] = [];
+  const autoLogParts: string[] = [];
+  let rawDramaDelta = 0;
 
   if (input.critic?.deltas) {
     for (const [rawKey, deltaVal] of Object.entries(input.critic.deltas)) {
       if (typeof deltaVal !== 'number' || Number.isNaN(deltaVal) || deltaVal === 0) continue;
       const key = STAT_ALIAS[rawKey];
       if (!key) continue;
-      const next = Math.max(0, Math.min(100, stats[key] + Math.round(deltaVal)));
+      if (key === '剧力') rawDramaDelta = deltaVal;
+      const effective = normalizeDelta(key, stats[key], deltaVal);
+      if (effective === 0) continue;
+      const next = clampStat(stats[key] + effective);
       const diff = next - stats[key];
       stats[key] = next;
       if (diff !== 0) {
         deltaLogParts.push(`${key} ${diff > 0 ? `+${diff}` : diff}`);
+      }
+    }
+  }
+
+  // 差异化动态结算（仅正式推进回合触发）
+  if (input.advance_turn) {
+    // 1. 剧力作为近期节奏温度计独立回落（平淡日常/蒙太奇加速回落，避免常年锁死 100）
+    let dramaDrift = 0;
+    if (input.critic?.routine) {
+      dramaDrift = -8;
+    } else if (rawDramaDelta <= 0) {
+      if (stats['剧力'] > 55) dramaDrift = -4;
+      else if (stats['剧力'] > 38 && rawDramaDelta === 0) dramaDrift = -2;
+    } else if (rawDramaDelta <= 2 && stats['剧力'] > 75) {
+      dramaDrift = -2;
+    }
+    if (dramaDrift !== 0) {
+      const nextDrama = clampStat(stats['剧力'] + dramaDrift);
+      const diff = nextDrama - stats['剧力'];
+      stats['剧力'] = nextDrama;
+      if (diff !== 0) {
+        autoLogParts.push(`节奏回落 剧力 ${diff}`);
+      }
+    }
+
+    // 2. 跨入全新大区/陌生势力圈时，重估当地人缘认可度（保留 40% 余荫，不碰胆魄与城府）
+    if (input.critic?.region_shift) {
+      const nextAffinity = clampStat(50 + (stats['人缘'] - 50) * 0.4);
+      const diff = nextAffinity - stats['人缘'];
+      stats['人缘'] = nextAffinity;
+      if (diff !== 0) {
+        autoLogParts.push(`跨区重估 人缘 ${diff > 0 ? `+${diff}` : diff}`);
       }
     }
   }
@@ -460,35 +663,37 @@ function updateCriticMarkdown(
     for (const ev of input.critic.triggered_events) {
       const clean = ev.trim();
       if (!clean) continue;
-      cooldownMap.set(clean, {
-        event: clean,
-        triggeredTurn: totalTurn,
-        cooldownUntil: totalTurn + 5,
-      });
+      const def = THRESHOLD_BY_NAME.get(clean);
+      if (!def || def.category !== 'passive') {
+        const cdTurns = def?.cooldownTurns ?? 5;
+        cooldownMap.set(clean, {
+          event: clean,
+          triggeredTurn: totalTurn,
+          cooldownUntil: totalTurn + cdTurns,
+        });
+      }
+      if (def?.onTrigger) {
+        const consumeParts: string[] = [];
+        for (const [statKey, adj] of Object.entries(def.onTrigger) as Array<[StatKey, number]>) {
+          const next = clampStat(stats[statKey] + adj);
+          const diff = next - stats[statKey];
+          stats[statKey] = next;
+          if (diff !== 0) {
+            consumeParts.push(`${statKey} ${diff > 0 ? `+${diff}` : diff}`);
+          }
+        }
+        if (consumeParts.length > 0) {
+          autoLogParts.push(`兑现结算(${clean}: ${consumeParts.join(', ')})`);
+        }
+      }
     }
   }
 
-  const passiveEvents: string[] = [];
-  const readyEvents: string[] = [];
-  const coolingEvents: string[] = [];
-  const thresholdParts: string[] = [];
-
-  for (const def of THRESHOLD_DEFS) {
-    if (!def.check(stats)) continue;
-    if (def.passive) {
-      passiveEvents.push(def.name);
-      thresholdParts.push(`\`${def.name}（常驻生效）\``);
-      continue;
-    }
-    const cd = cooldownMap.get(def.name);
-    if (cd && cd.cooldownUntil > totalTurn) {
-      coolingEvents.push(`${def.name}(至第${cd.cooldownUntil}回合)`);
-      thresholdParts.push(`\`${def.name}（冷却中至第${cd.cooldownUntil}回合）\``);
-    } else {
-      readyEvents.push(def.name);
-      thresholdParts.push(`\`${def.name}（就绪）\``);
-    }
-  }
+  const { passiveDefs, thresholdParts, chosenPermission } = evaluateThresholds(
+    stats,
+    cooldownMap,
+    totalTurn
+  );
 
   const cooldownParts: string[] = [];
   for (const entry of cooldownMap.values()) {
@@ -515,11 +720,17 @@ function updateCriticMarkdown(
     cooldownParts.length > 0 ? cooldownParts.join('；') : '无'
   );
 
-  if (input.critic?.comment || deltaLogParts.length > 0 || input.critic?.triggered_events?.length) {
+  if (
+    input.critic?.comment ||
+    deltaLogParts.length > 0 ||
+    autoLogParts.length > 0 ||
+    input.critic?.triggered_events?.length
+  ) {
     const title = input.critic?.title?.trim() || '回合推进';
     const comment = input.critic?.comment?.trim() || '顺势推进。';
     const statTuple = STAT_KEYS.map((k) => stats[k]).join(' / ');
-    const deltaStr = deltaLogParts.length > 0 ? deltaLogParts.join(', ') : '数值无变动';
+    const combinedParts = [...deltaLogParts, ...autoLogParts];
+    const deltaStr = combinedParts.length > 0 ? combinedParts.join('；') : '数值无变动';
     const trigStr =
       input.critic?.triggered_events?.length
         ? ` 〔触发 ${input.critic.triggered_events.map((e) => `\`${e}\``).join('、')}〕`
@@ -532,7 +743,7 @@ function updateCriticMarkdown(
   }
 
   fs.writeFileSync(criticMd, raw, 'utf8');
-  return { stats, readyEvents, passiveEvents, coolingEvents };
+  return { stats, passiveDefs, chosenPermission };
 }
 
 function appendNotesMarkdown(workspaceRoot: string, notesAdd?: HudNote[]): void {
@@ -700,20 +911,10 @@ export function applyTurnSync(
 
   const stateSummary = updateStateMarkdown(workspaceRoot, nextTotalTurn, input);
   const criticSummary = updateCriticMarkdown(workspaceRoot, nextTotalTurn, input);
-
-  const statLine = STAT_KEYS.map((k) => `${k}${criticSummary.stats[k]}`).join(' ');
-  const readyStr =
-    criticSummary.readyEvents.length > 0
-      ? criticSummary.readyEvents.join('、')
-      : '无';
-  const passiveStr =
-    criticSummary.passiveEvents.length > 0
-      ? `｜常驻：${criticSummary.passiveEvents.join('、')}`
-      : '';
-  const coolingStr =
-    criticSummary.coolingEvents.length > 0
-      ? `｜冷却：${criticSummary.coolingEvents.join('、')}`
-      : '';
+  const guidanceLines = formatNarrativeGuidance(
+    criticSummary.passiveDefs,
+    criticSummary.chosenPermission
+  );
 
   const npcShort =
     stateSummary.activeNpcLines.length > 0
@@ -724,8 +925,7 @@ export function applyTurnSync(
     `【GM 精准回执｜总第 ${nextTotalTurn} 回合 · 本窗第 ${nextSessionTurn} 轮】`,
     `- 时地钱：${nextHud.time}｜${nextHud.weather}｜${nextHud.location}｜盘缠：${nextHud.money}`,
     stateSummary.bodyState ? `- 身体：${stateSummary.bodyState}` : '',
-    `- 六维暗值：${statLine}`,
-    `- 阈值就绪：${readyStr}${passiveStr}${coolingStr}`,
+    ...guidanceLines,
     `- 当前活跃 NPC：\n  - ${npcShort}`,
   ]
     .filter(Boolean)
@@ -750,8 +950,11 @@ export function loadGmContext(
     writeHudState(workspaceRoot, hud);
   }
 
+  let baseTurn = readHudState(workspaceRoot).totalTurn ?? 1;
   if (fs.existsSync(paths.stateMd)) {
-    chunks.push('=== .gm_secret/state.md ===\n' + fs.readFileSync(paths.stateMd, 'utf8').trim());
+    const stateRaw = fs.readFileSync(paths.stateMd, 'utf8');
+    baseTurn = readBulletNumber(stateRaw, '累计回合数') ?? baseTurn;
+    chunks.push('=== .gm_secret/state.md ===\n' + stateRaw.trim());
   } else {
     chunks.push('=== .gm_secret/state.md ===\n（尚未创建存档，可能处于新开局阶段）');
   }
@@ -761,8 +964,14 @@ export function loadGmContext(
     if (opts.include_full_critic) {
       chunks.push('=== .gm_secret/critic_state.md（全文） ===\n' + criticRaw.trim());
     } else {
-      const head = criticRaw.split(/\r?\n/).slice(0, 22).join('\n');
-      chunks.push('=== .gm_secret/critic_state.md（头部统计） ===\n' + head);
+      const stats = parseCriticStats(criticRaw);
+      const cooldownMap = new Map<string, CooldownEntry>();
+      for (const entry of parseCriticCooldowns(criticRaw)) {
+        cooldownMap.set(entry.event, entry);
+      }
+      const { passiveDefs, chosenPermission } = evaluateThresholds(stats, cooldownMap, baseTurn);
+      const guidance = formatNarrativeGuidance(passiveDefs, chosenPermission).join('\n');
+      chunks.push('=== 暗线叙事引导（已脱敏，严禁向玩家泄露） ===\n' + guidance);
     }
   }
 

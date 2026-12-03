@@ -20,13 +20,13 @@ description: 无限盲盒穿越引擎核心裁判规则（防剧透、开放沙�
 
 ## 3. 轻量高速回合推进
 1. **日常探索与对话（主 DM 单步直出）**：
-   - **免重复读盘（同窗零浪费）**：仅在**新开对话窗首轮**或 **`/compact` 压缩上下文后的首轮**，调用 1 次 `load_gm_context` 工具一次性读取 `.gm_secret/state.md` 与 `.gm_secret/critic_state.md` 头部统计（按需附带 `include_world` / `include_npcs`）。**同一对话窗的后续回合严禁重复读盘**，直接依据上一轮 `sync_turn` 返回的《GM 精准回执》推演即可。
+   - **免重复读盘（同窗零浪费）**：仅在**新开对话窗首轮**或 **`/compact` 压缩上下文后的首轮**，调用 1 次 `load_gm_context` 工具一次性读取 `.gm_secret/state.md` 与脱敏后的暗线叙事引导（按需附带 `include_world` / `include_npcs`）。**同一对话窗的后续回合严禁重复读盘**，直接依据上一轮 `sync_turn` 返回的《GM 精准回执》推演即可。
    - 由主 DM 直接依据各在场 NPC 的性格、短期动机、人际纠葛与**信息盲区**，各自独立推演他们对玩家言行的真实反应，**不再每回合强制派生多个子 Agent**，确保秒级响应。
    - **单次原子状态提交（`sync_turn`）**：
-     - 推演完成后，**每回合仅调用 1 次 `sync_turn` 工具**（`advance_turn: true`），只传入本回合发生变化的增量字段（`time`/`weather`/`location`/`money`/`bag_add`/`bag_remove`/`npcs_upsert`/`notes_add`/`status_set`/`places_upsert`、`state_patch` 与 `critic` 评价及六维 `deltas`）。Server 会毫秒级同步更新 `hud_state.json`、`notes.md`、`state.md`、`critic_state.md` 并自动刷新右侧边栏常驻「冒险手账」，同时返回下一回合《GM 精准回执》。
+     - 推演完成后，**每回合仅调用 1 次 `sync_turn` 工具**（`advance_turn: true`），只传入本回合发生变化的增量字段（`time`/`weather`/`location`/`money`/`bag_add`/`bag_remove`/`npcs_upsert`/`notes_add`/`status_set`/`places_upsert`、`state_patch` 与 `critic` 评价）。普通平稳回合 `critic.deltas` **允许留空（默认 0 变动）**，平淡日常/跨日蒙太奇可传 `critic.routine: true`，首次跨入陌生新大区可传 `critic.region_shift: true`，代码层会自动执行限幅、高位边际递减与差异化结算。
      - **回合数双计数铁律（防漏加）**：`sync_turn` 会自动以 `.gm_secret/state.md` 顶部的 `累计回合数` 为唯一基准严格 `+1`，并同步递增本窗 `sessionTurn`。若玩家在新对话窗仅发送“继续存档/回顾前情”而未采取新行动，则调用 `load_gm_context({ reset_session_turn: true })` 并调用 `sync_turn({})` 唤起手账（`totalTurn` 不变、`sessionTurn` 归 `0`）；若新对话窗直接发出正式行动，则先调 `load_gm_context({ reset_session_turn: true })`，再于本回合行动结束时调用 `sync_turn({ advance_turn: true, ... })` 使 `totalTurn +1`、`sessionTurn` 为 `1`。局外讨论引擎规则时不调用 `sync_turn`、不递增回合数。
      - **零散长文本按需写入**：仅当产生全新深层 NPC 设定或拓展远方新区域时，才额外局部更新 `npcs.md` 或 `world_bible.md`；`my_journal/notes.md` 与评委打分/阈值冷却全部由 `sync_turn` 自动增量同步。
-     - **隐藏评委阈值融入**：若 `sync_turn` 返回的《GM 精准回执》提示某高/低阈值事件已跨过且冷却就绪，将其自然融入下一回合环境或人物行动中，并可在下一回合 `critic.triggered_events` 中登记以触发 5 回合冷却，严禁泄露任何数值与评委信息。
+     - **暗线可选许可与因果解耦**：`sync_turn` / `load_gm_context` 对日常主 DM **隐藏具体暗值与完整阈值表**，每回合最多抛出 1 条「暗线可选许可」。**许可只是资格，绝非强制命令**——仅当世界逻辑、人物动机与当下场景自然契合时才将其融入剧情，并在融入回合的 `critic.triggered_events` 中登记；若当前并无合理因果（如安全休整期），直接忽略即可，严禁硬塞或泄露任何评委与暗线机制。
 2. **按阶段归档与后台暗线推演（按需触发）**：
    - 每逢游戏内**过夜、完成多日快进/闭关、长途赶路/切换大区域**或玩家引发**重大势力事件**时，顺手做一次轻量整理与暗线推演：
      - 推演视野之外的势力摩擦与远方 NPC 动向（可直接推演，或视复杂度派生 1 个轻量子 Agent 协助），静默更新 `.gm_secret/state.md` 与 `npcs.md`；需要时亦可派生轻量评委子 Agent 复审近期暗值并埋入长线事件钩子。

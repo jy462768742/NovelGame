@@ -249,12 +249,13 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             critic: {
               type: 'object',
-              description: '可选：老书虫评委墨评静默评估（严格保密，绝不进 HUD）',
+              description: '可选：老书虫评委墨评静默评估（严格保密，绝不进 HUD；平淡常规回合 deltas 可留空，由代码层执行限幅、高位递减与差异化结算）',
               properties: {
                 title: { type: 'string' },
                 comment: { type: 'string' },
                 deltas: {
                   type: 'object',
+                  description: '本回合各维变动（常规平稳回合可省略或留 0；代码层自动施加单回合限幅与高位边际递减）',
                   properties: {
                     胆魄: { type: 'number' },
                     城府: { type: 'number' },
@@ -266,8 +267,16 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
                 },
                 triggered_events: {
                   type: 'array',
-                  description: '本回合实际自然触发的阈值事件名（自动记录 5 回合冷却）',
+                  description: '本回合在世界因果契合前提下实际自然融入的许可事件名（自动记录冷却并按事件类别结算消耗）',
                   items: { type: 'string' },
+                },
+                routine: {
+                  type: 'boolean',
+                  description: '本回合若为平淡日常或跨日蒙太奇（无激烈冲突），设为 true 以令剧力自然向中位回落',
+                },
+                region_shift: {
+                  type: 'boolean',
+                  description: '若主角首次跨入陌生新大区/全新势力圈，设为 true 以重估当地人缘认可度',
                 },
               },
             },
@@ -277,7 +286,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       {
         name: 'load_gm_context',
         description:
-          '一次性加载当前存档上下文（state.md 与 critic_state.md 头部统计，按需附带 world_bible.md / npcs.md / 完整 critic 账本）。仅在新对话窗首轮或 /compact 后首轮调用一次，同窗后续回合无需重复调用。',
+          '一次性加载当前存档上下文（state.md 与脱敏后的暗线叙事提示，按需附带 world_bible.md / npcs.md；仅结局复盘时传 include_full_critic: true 读取完整评语与数值账本）。仅在新对话窗首轮或 /compact 后首轮调用一次，同窗后续回合无需重复调用。',
         inputSchema: {
           type: 'object',
           properties: {
