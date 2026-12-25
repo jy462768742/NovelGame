@@ -58,7 +58,7 @@ const runtimeSessionRef = { current: initialHud.sessionTurn ?? 0 };
 const server = new Server(
   {
     name: 'nevolgame-hud',
-    version: '1.0.0',
+    version: '3.0.0',
   },
   {
     capabilities: {
@@ -111,7 +111,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       {
         name: 'sync_turn',
         description:
-          '原子提交本回合游戏状态增量：自动递增回合数、局部更新 state.md/critic_state.md/notes.md 与 hud_state.json、刷新侧边栏冒险手账面板，并返回下一回合《GM 精准回执》。空参 {} 调用仅打开/刷新侧边栏而不改动存档。',
+          '只交增量，advance_turn 为真则推进一回合。state_patch 私有，其余字段只放亲历。{} 仅刷新。',
         _meta: {
           ui: { resourceUri: APP_URI },
           'com.google.antigravity/ui': {
@@ -126,7 +126,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           properties: {
             advance_turn: {
               type: 'boolean',
-              description: '正式游戏回合推进时设为 true（严格令总回合与本窗轮数各 +1）；仅刷新面板或重置轮数时省略或设为 false。',
+              description: '行动设 true，刷新省略。',
             },
             reset_session_turn: {
               type: 'boolean',
@@ -177,7 +177,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             notes_add: {
               type: 'array',
-              description: '本回合新增的玩家手记要点（同步追加到 notes.md 与侧边栏；未证实传闻标注 kind="rumor"）',
+              description: '按时间顺序。短记选择与结果，可嵌入原话。传闻标 rumor 并记来源。',
               items: {
                 type: 'object',
                 properties: {
@@ -218,6 +218,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
               type: 'object',
               description: '可选：同步写入 .gm_secret/state.md 的精准局部更新',
               properties: {
+                edge: { type: 'string', description: '异禀变化才替换，保留原理和限制。' },
+                threads: { type: 'object', additionalProperties: { type: 'string' }, description: '按短名增改未决因果，含当事人、条件和进度，空串销项。' },
                 body_state: { type: 'string' },
                 aptitude: { type: 'string' },
                 bag_summary: { type: 'string' },
@@ -228,7 +230,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
                     type: 'object',
                     properties: {
                       name: { type: 'string' },
-                      line: { type: 'string', description: '完整的一行列表项，如 **谢景明**｜青竹小院｜...｜态度：**真诚结交**' },
+                      line: { type: 'string', description: '**稳定姓名**｜位置、所知、意图' },
                     },
                     required: ['name', 'line'],
                   },
@@ -247,53 +249,41 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
                 },
               },
             },
-            critic: {
-              type: 'object',
-              description: '可选：老书虫评委墨评静默评估（严格保密，绝不进 HUD）',
-              properties: {
-                title: { type: 'string' },
-                comment: { type: 'string' },
-                deltas: {
-                  type: 'object',
-                  properties: {
-                    胆魄: { type: 'number' },
-                    城府: { type: 'number' },
-                    人缘: { type: 'number' },
-                    气运: { type: 'number' },
-                    劫数: { type: 'number' },
-                    剧力: { type: 'number' },
-                  },
-                },
-                triggered_events: {
-                  type: 'array',
-                  description: '本回合实际自然触发的阈值事件名（自动记录 5 回合冷却）',
-                  items: { type: 'string' },
-                },
-              },
-            },
           },
         },
       },
       {
         name: 'load_gm_context',
         description:
-          '一次性加载当前存档上下文（state.md 与 critic_state.md 头部统计，按需附带 world_bible.md / npcs.md / 完整 critic 账本）。仅在新对话窗首轮或 /compact 后首轮调用一次，同窗后续回合无需重复调用。',
+          '新窗或压缩后读当前状态。focus 只查一项，整档选项按需。',
         inputSchema: {
           type: 'object',
           properties: {
+            focus: { type: 'string', description: '按人名或词查片段，优先于整档选项。' },
+            include_history: { type: 'boolean', description: '读旧事全文' },
             include_world: { type: 'boolean', description: '是否附带 world_bible.md' },
             include_npcs: { type: 'boolean', description: '是否附带 npcs.md' },
-            include_full_critic: { type: 'boolean', description: '结局复盘时设为 true 以读取完整评语账本' },
             reset_session_turn: { type: 'boolean', description: '新窗加载时可设为 true 将本窗轮数先归 0' },
           },
         },
       },
       {
         name: 'reset_hud',
-        description: '配合 /new-game 初始化第 1 回合的全新玩家可见 HUD 状态（my_journal/hud_state.json）。',
+        description: '仅在明确新开局时传 genesis，封存旧局并初始化第 1 回合。其余字段仅放可见事实。',
         inputSchema: {
           type: 'object',
+          required: ['genesis', 'notes'],
           properties: {
+            genesis: {
+              type: 'object', description: '私密创世材料，仅读取 /new-game 工作流后填写。',
+              properties: {
+                core: { type: 'string' }, edge: { type: 'string' },
+                world: { type: 'string' }, cast: { type: 'string' },
+                active: { type: 'array', items: { type: 'string' } },
+                threads: { type: 'object', additionalProperties: { type: 'string' } },
+              },
+              required: ['core', 'edge', 'world', 'cast', 'active'],
+            },
             player_name: { type: 'string' },
             time: { type: 'string' },
             weather: { type: 'string' },
@@ -326,7 +316,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
               },
             },
             notes: {
-              type: 'array',
+              type: 'array', minItems: 1,
               items: {
                 type: 'object',
                 properties: {
@@ -379,16 +369,23 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
   };
 });
 
+// Only counters and a receipt go in the model-facing result.
+function hudResult(hud: ReturnType<typeof readHudState>, receipt: string) {
+  const { totalTurn, sessionTurn, updatedAt } = hud;
+  return {
+    content: [{ type: 'text' as const, text: receipt }],
+    structuredContent: { totalTurn, sessionTurn, updatedAt },
+    _meta: { hud },
+  };
+}
+
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const name = request.params.name;
   const args = (request.params.arguments ?? {}) as Record<string, unknown>;
 
   if (name === 'sync_turn') {
     const { hud, receipt } = applyTurnSync(workspaceRoot, args as SyncTurnInput, runtimeSessionRef);
-    return {
-      content: [{ type: 'text', text: receipt }],
-      structuredContent: hud as unknown as Record<string, unknown>,
-    };
+    return hudResult(hud, receipt);
   }
 
   if (name === 'load_gm_context') {
@@ -400,15 +397,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
   if (name === 'reset_hud') {
     const hud = resetHud(workspaceRoot, args as ResetHudInput, runtimeSessionRef);
-    return {
-      content: [
-        {
-          type: 'text',
-          text: `已初始化全新冒险手账（第 1 回合 · ${hud.location}）。`,
-        },
-      ],
-      structuredContent: hud as unknown as Record<string, unknown>,
-    };
+    return hudResult(hud, '已初始化第 1 回合。');
   }
 
   if (name === 'app_get_hud') {
@@ -423,6 +412,23 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 });
 
 async function main() {
+  // Editors without a sidebar use the same implementation via UTF-8 JSON stdin.
+  const local = process.argv.indexOf('--local');
+  if (local !== -1) {
+    const op = process.argv[local + 1];
+    const args = JSON.parse(fs.readFileSync(0, 'utf8').trim() || '{}');
+    if (op === 'sync_turn') {
+      console.log(applyTurnSync(workspaceRoot, args, runtimeSessionRef).receipt);
+    } else if (op === 'load_gm_context') {
+      console.log(loadGmContext(workspaceRoot, args, runtimeSessionRef));
+    } else if (op === 'reset_hud' && args.genesis) {
+      resetHud(workspaceRoot, args, runtimeSessionRef);
+      console.log('已初始化第 1 回合。');
+    } else {
+      throw new Error('未知本地操作或缺少新局材料。');
+    }
+    return;
+  }
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }

@@ -1,10 +1,12 @@
 {
     "files.exclude": {
         "**/.gm_secret": true,
-        "**/.agent/hidden": true
+        "**/.agent/hidden": true,
+        "**/.novelgame-archive": true
     },
     "search.exclude": {
         "**/.gm_secret": true,
-        "**/.agent/hidden": true
+        "**/.agent/hidden": true,
+        "**/.novelgame-archive": true
     }
 }

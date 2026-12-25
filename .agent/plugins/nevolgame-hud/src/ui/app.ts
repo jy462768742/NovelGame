@@ -409,7 +409,7 @@ function bindStaticEvents() {
   });
 }
 
-const app = new App({ name: 'NevolGame HUD', version: '1.0.0' }, {}, { autoResize: true });
+const app = new App({ name: 'NevolGame HUD', version: '3.0.0' }, {}, { autoResize: true });
 
 function applyHostContext(ctx?: ReturnType<App['getHostContext']>) {
   if (!ctx) return;
@@ -421,12 +421,19 @@ app.ontoolinput = () => {
   setLoading(true);
 };
 
+function isHud(value: unknown): value is HudState {
+  if (!value || typeof value !== 'object') return false;
+  const hud = value as Partial<HudState>;
+  return Array.isArray(hud.bag) && Array.isArray(hud.notes) && Array.isArray(hud.npcs);
+}
+
 app.ontoolresult = (result) => {
   setLoading(false);
   receivedToolResult = true;
-  if (result?.structuredContent && typeof result.structuredContent === 'object') {
-    renderAll(result.structuredContent as unknown as HudState);
-  }
+  const snapshot = result?._meta?.hud;
+  if (isHud(snapshot)) renderAll(snapshot);
+  else if (isHud(result?.structuredContent)) renderAll(result.structuredContent);
+  else void fetchLatestHud(false);
 };
 
 app.ontoolcancelled = () => {
@@ -442,8 +449,9 @@ async function fetchLatestHud(manual = false) {
   setLoading(true);
   try {
     const res = await app.callServerTool({ name: 'app_get_hud', arguments: {} });
-    if (res?.structuredContent && typeof res.structuredContent === 'object') {
-      renderAll(res.structuredContent as unknown as HudState);
+    if (isHud(res?.structuredContent)) {
+      if (currentHud && currentHud.updatedAt > res.structuredContent.updatedAt) return;
+      renderAll(res.structuredContent);
       if (manual) showToast('已同步最新手账');
     }
   } catch {

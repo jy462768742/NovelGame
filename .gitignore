@@ -3,3 +3,4 @@
 Thumbs.db
 *.tmp
 .agent/plugins/nevolgame-hud/node_modules/
+.novelgame-archive/

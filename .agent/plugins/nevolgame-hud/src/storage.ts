@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-
-export type StatKey = '胆魄' | '城府' | '人缘' | '气运' | '劫数' | '剧力';
+import { type Genesis, MARKER, hotState, mergeThreads, oneLine, startCampaign } from './campaign.js';
 
 export interface BagItem {
   name: string;
@@ -72,6 +71,8 @@ export interface SyncTurnInput {
   status_set?: HudStatusItem[];
   places_upsert?: HudPlace[];
   state_patch?: {
+    edge?: string;
+    threads?: Record<string, string>;
     body_state?: string;
     aptitude?: string;
     bag_summary?: string;
@@ -80,15 +81,11 @@ export interface SyncTurnInput {
     active_npcs_remove?: string[];
     event_log?: { label: string; text: string };
   };
-  critic?: {
-    title?: string;
-    comment?: string;
-    deltas?: Partial<Record<StatKey | 'courage' | 'scheming' | 'affinity' | 'luck' | 'karma' | 'drama', number>>;
-    triggered_events?: string[];
-  };
 }
 
 export interface LoadContextOptions {
+  focus?: string;
+  include_history?: boolean;
   include_world?: boolean;
   include_npcs?: boolean;
   include_full_critic?: boolean;
@@ -96,6 +93,7 @@ export interface LoadContextOptions {
 }
 
 export interface ResetHudInput {
+  genesis: Genesis;
   player_name?: string;
   time?: string;
   weather?: string;
@@ -108,49 +106,6 @@ export interface ResetHudInput {
   status?: HudStatusItem[];
   places?: HudPlace[];
 }
-
-interface CooldownEntry {
-  event: string;
-  triggeredTurn: number;
-  cooldownUntil: number;
-}
-
-interface ThresholdDef {
-  name: string;
-  passive?: boolean;
-  check: (s: Record<StatKey, number>) => boolean;
-}
-
-const STAT_KEYS: StatKey[] = ['胆魄', '城府', '人缘', '气运', '劫数', '剧力'];
-
-const STAT_ALIAS: Record<string, StatKey> = {
-  胆魄: '胆魄',
-  courage: '胆魄',
-  城府: '城府',
-  scheming: '城府',
-  人缘: '人缘',
-  affinity: '人缘',
-  气运: '气运',
-  luck: '气运',
-  劫数: '劫数',
-  karma: '劫数',
-  剧力: '剧力',
-  drama: '剧力',
-};
-
-const THRESHOLD_DEFS: ThresholdDef[] = [
-  { name: '机缘暗涌', check: (s) => s['气运'] >= 70 },
-  { name: '天命垂青', check: (s) => s['气运'] >= 85 },
-  { name: '险中富贵', check: (s) => s['胆魄'] >= 75 && s['劫数'] >= 45 },
-  { name: '鼠目寸光', check: (s) => s['胆魄'] <= 25 },
-  { name: '洞若观火', passive: true, check: (s) => s['城府'] >= 75 },
-  { name: '贵人相助', check: (s) => s['人缘'] >= 75 },
-  { name: '四面楚歌', check: (s) => s['人缘'] <= 25 },
-  { name: '暗流逼近', check: (s) => s['劫数'] >= 55 },
-  { name: '死劫临门', check: (s) => s['劫数'] >= 80 },
-  { name: '十死无生', check: (s) => s['劫数'] >= 95 },
-  { name: '江湖波澜', check: (s) => s['剧力'] <= 30 },
-];
 
 export function resolvePaths(workspaceRoot: string) {
   return {
@@ -202,7 +157,7 @@ export function readHudState(workspaceRoot: string): HudState {
       places: Array.isArray(parsed.places) ? parsed.places : [],
     };
   } catch {
-    return defaultHudState();
+    throw new Error('公开手账读取失败，请检查 hud_state.json。');
   }
 }
 
@@ -225,7 +180,7 @@ function escapeRegExp(str: string): string {
 function replaceBulletField(content: string, fieldName: string, newValue: string): string {
   const pattern = new RegExp(`^([-*]\\s*\\*\\*${escapeRegExp(fieldName)}\\*\\*\\s*[：:]\\s*).*$`, 'm');
   if (pattern.test(content)) {
-    return content.replace(pattern, `$1${newValue}`);
+    return content.replace(pattern, (_, prefix) => prefix + oneLine(newValue));
   }
   return content;
 }
@@ -236,22 +191,13 @@ function readBulletNumber(content: string, fieldName: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
-function updateStateMarkdown(
-  workspaceRoot: string,
-  totalTurn: number,
+function renderState(
+  raw: string,
+  hud: HudState,
   input: SyncTurnInput
-): {
-  activeNpcLines: string[];
-  bodyState: string;
-} {
-  const { stateMd } = resolvePaths(workspaceRoot);
-  if (!fs.existsSync(stateMd)) {
-    return { activeNpcLines: [], bodyState: '' };
-  }
-
-  let raw = fs.readFileSync(stateMd, 'utf8');
+): string {
   const eol = detectEol(raw);
-  const lines = raw.split(/\r?\n/);
+  const totalTurn = hud.totalTurn;
 
   const setField = (key: string, val?: string) => {
     if (val === undefined) return;
@@ -259,15 +205,22 @@ function updateStateMarkdown(
   };
 
   raw = replaceBulletField(raw, '累计回合数', String(totalTurn));
+  setField('异禀边界', input.state_patch?.edge);
   setField('当前时间', input.time);
   setField('当前天气', input.weather);
   setField('主角所在', input.location);
   setField('主角姓名', input.player_name);
   setField('随身银钱', input.money);
-  setField('身体状态', input.state_patch?.body_state);
+  setField('身体状态', input.state_patch?.body_state ?? input.status_set?.[0]?.text);
   setField('已测明资质', input.state_patch?.aptitude);
-  setField('随身物品', input.state_patch?.bag_summary);
+  const changedBag = input.bag_add?.length || input.bag_remove?.length;
+  const summary = changedBag && raw.includes(MARKER)
+    ? hud.bag.map(b => b.tag ? `${b.name}(${b.tag})` : b.name).join('；') || '无'
+    : undefined;
+  setField('随身物品', input.state_patch?.bag_summary ?? summary);
   setField('遗留原处物品', input.state_patch?.leftover_items);
+
+  if (input.state_patch?.threads) raw = mergeThreads(raw, input.state_patch.threads);
 
   // Re-split after field replacements for section-level edits
   let updatedLines = raw.split(/\r?\n/);
@@ -320,7 +273,7 @@ function updateStateMarkdown(
               break;
             }
           }
-          const formatted = item.line.trim().startsWith('-') ? item.line.trim() : `- ${item.line.trim()}`;
+          const formatted = '- ' + oneLine(item.line).replace(/^[-*] +/, '');
           if (matchedIdx !== -1) {
             updatedLines[matchedIdx] = formatted;
           } else {
@@ -342,7 +295,7 @@ function updateStateMarkdown(
     const range =
       findSectionRange('## 近期大事记与暗线') ??
       findSectionRange('## 世界大事记与暗线');
-    const logLine = `- **${input.state_patch.event_log.label}**：${input.state_patch.event_log.text}`;
+    const logLine = `- **${oneLine(input.state_patch.event_log.label)}**：${oneLine(input.state_patch.event_log.text)}`;
     if (range) {
       let [sIdx, eIdx] = range;
       let insertAt = eIdx;
@@ -355,184 +308,7 @@ function updateStateMarkdown(
     }
   }
 
-  const finalState = updatedLines.join(eol);
-  fs.writeFileSync(stateMd, finalState, 'utf8');
-
-  // Extract concise active NPC summary & body state for GM receipt
-  const npcRange = findSectionRange('## 当前区域活跃 NPC');
-  const activeNpcLines: string[] = [];
-  if (npcRange) {
-    for (let i = npcRange[0] + 1; i < npcRange[1]; i++) {
-      const line = updatedLines[i].trim();
-      if (line.startsWith('-')) {
-        activeNpcLines.push(line.replace(/^[-*]\s*/, '').slice(0, 72));
-      }
-    }
-  }
-  const bodyMatch = finalState.match(/^[-*]\s*\*\*身体状态\*\*[：:]\s*(.+)$/m);
-  return {
-    activeNpcLines,
-    bodyState: bodyMatch ? bodyMatch[1].trim() : '',
-  };
-}
-
-function parseCriticStats(content: string): Record<StatKey, number> {
-  const stats: Record<StatKey, number> = {
-    胆魄: 50,
-    城府: 50,
-    人缘: 50,
-    气运: 40,
-    劫数: 15,
-    剧力: 50,
-  };
-  for (const key of STAT_KEYS) {
-    const m = content.match(new RegExp(`\\*\\*${key}\\*\\*\\s*[：:]\\s*(\\d+)\\s*/\\s*100`));
-    if (m) {
-      stats[key] = Number(m[1]);
-    }
-  }
-  return stats;
-}
-
-function parseCriticCooldowns(content: string): CooldownEntry[] {
-  const lineMatch = content.match(/^[-*]\s*\*\*事件冷却记录\*\*[：:]\s*(.*)$/m);
-  if (!lineMatch) return [];
-  const rawLine = lineMatch[1].trim();
-  if (!rawLine || rawLine === '无' || rawLine === '暂无') return [];
-
-  const entries: CooldownEntry[] = [];
-  const parts = rawLine.split(/[；;]/);
-  for (const part of parts) {
-    const nameMatch = part.match(/`([^`]+)`/);
-    if (!nameMatch) continue;
-    const event = nameMatch[1].trim();
-    const trigMatch = part.match(/第\s*(\d+)\s*回合触发/);
-    const untilMatch = part.match(/(?:冷却至|至)第\s*(\d+)\s*回合/);
-    const triggeredTurn = trigMatch ? Number(trigMatch[1]) : 0;
-    const cooldownUntil = untilMatch ? Number(untilMatch[1]) : triggeredTurn + 5;
-    if (cooldownUntil > 0) {
-      entries.push({ event, triggeredTurn, cooldownUntil });
-    }
-  }
-  return entries;
-}
-
-function updateCriticMarkdown(
-  workspaceRoot: string,
-  totalTurn: number,
-  input: SyncTurnInput
-): {
-  stats: Record<StatKey, number>;
-  readyEvents: string[];
-  passiveEvents: string[];
-  coolingEvents: string[];
-} {
-  const { criticMd } = resolvePaths(workspaceRoot);
-  if (!fs.existsSync(criticMd)) {
-    const fallbackStats = parseCriticStats('');
-    return { stats: fallbackStats, readyEvents: [], passiveEvents: [], coolingEvents: [] };
-  }
-
-  let raw = fs.readFileSync(criticMd, 'utf8');
-  const eol = detectEol(raw);
-  const stats = parseCriticStats(raw);
-  const deltaLogParts: string[] = [];
-
-  if (input.critic?.deltas) {
-    for (const [rawKey, deltaVal] of Object.entries(input.critic.deltas)) {
-      if (typeof deltaVal !== 'number' || Number.isNaN(deltaVal) || deltaVal === 0) continue;
-      const key = STAT_ALIAS[rawKey];
-      if (!key) continue;
-      const next = Math.max(0, Math.min(100, stats[key] + Math.round(deltaVal)));
-      const diff = next - stats[key];
-      stats[key] = next;
-      if (diff !== 0) {
-        deltaLogParts.push(`${key} ${diff > 0 ? `+${diff}` : diff}`);
-      }
-    }
-  }
-
-  const cooldownMap = new Map<string, CooldownEntry>();
-  for (const entry of parseCriticCooldowns(raw)) {
-    cooldownMap.set(entry.event, entry);
-  }
-  if (input.critic?.triggered_events) {
-    for (const ev of input.critic.triggered_events) {
-      const clean = ev.trim();
-      if (!clean) continue;
-      cooldownMap.set(clean, {
-        event: clean,
-        triggeredTurn: totalTurn,
-        cooldownUntil: totalTurn + 5,
-      });
-    }
-  }
-
-  const passiveEvents: string[] = [];
-  const readyEvents: string[] = [];
-  const coolingEvents: string[] = [];
-  const thresholdParts: string[] = [];
-
-  for (const def of THRESHOLD_DEFS) {
-    if (!def.check(stats)) continue;
-    if (def.passive) {
-      passiveEvents.push(def.name);
-      thresholdParts.push(`\`${def.name}（常驻生效）\``);
-      continue;
-    }
-    const cd = cooldownMap.get(def.name);
-    if (cd && cd.cooldownUntil > totalTurn) {
-      coolingEvents.push(`${def.name}(至第${cd.cooldownUntil}回合)`);
-      thresholdParts.push(`\`${def.name}（冷却中至第${cd.cooldownUntil}回合）\``);
-    } else {
-      readyEvents.push(def.name);
-      thresholdParts.push(`\`${def.name}（就绪）\``);
-    }
-  }
-
-  const cooldownParts: string[] = [];
-  for (const entry of cooldownMap.values()) {
-    if (entry.cooldownUntil > totalTurn) {
-      cooldownParts.push(`\`${entry.event}\`：第 ${entry.triggeredTurn} 回合触发，冷却至第 ${entry.cooldownUntil} 回合`);
-    }
-  }
-
-  raw = replaceBulletField(raw, '累计回合数', String(totalTurn));
-  for (const key of STAT_KEYS) {
-    raw = raw.replace(
-      new RegExp(`^(\\s*[-*]\\s*\\*\\*${key}\\*\\*\\s*[：:]\\s*)\\d+\\s*/\\s*100.*$`, 'm'),
-      `$1${stats[key]} / 100`
-    );
-  }
-  raw = replaceBulletField(
-    raw,
-    '当前生效阈值状态',
-    thresholdParts.length > 0 ? thresholdParts.join('、') : '无'
-  );
-  raw = replaceBulletField(
-    raw,
-    '事件冷却记录',
-    cooldownParts.length > 0 ? cooldownParts.join('；') : '无'
-  );
-
-  if (input.critic?.comment || deltaLogParts.length > 0 || input.critic?.triggered_events?.length) {
-    const title = input.critic?.title?.trim() || '回合推进';
-    const comment = input.critic?.comment?.trim() || '顺势推进。';
-    const statTuple = STAT_KEYS.map((k) => stats[k]).join(' / ');
-    const deltaStr = deltaLogParts.length > 0 ? deltaLogParts.join(', ') : '数值无变动';
-    const trigStr =
-      input.critic?.triggered_events?.length
-        ? ` 〔触发 ${input.critic.triggered_events.map((e) => `\`${e}\``).join('、')}〕`
-        : '';
-    const entryLines = [
-      `- **第 ${totalTurn} 回合（${title}）**：${comment}`,
-      `  - 变动：\`${deltaStr}\` →（${statTuple}）${trigStr}`,
-    ];
-    raw = raw.trimEnd() + eol + entryLines.join(eol) + eol;
-  }
-
-  fs.writeFileSync(criticMd, raw, 'utf8');
-  return { stats, readyEvents, passiveEvents, coolingEvents };
+  return updatedLines.join(eol);
 }
 
 function appendNotesMarkdown(workspaceRoot: string, notesAdd?: HudNote[]): void {
@@ -654,6 +430,9 @@ export function applyTurnSync(
   const currentHud = readHudState(workspaceRoot);
   const { stateMd } = resolvePaths(workspaceRoot);
   const stateRaw = fs.existsSync(stateMd) ? fs.readFileSync(stateMd, 'utf8') : '';
+  if (input.advance_turn && !stateRaw.trim()) {
+    throw new Error('没有当前世界，请先开局或载入存档。');
+  }
   const stateTurn = readBulletNumber(stateRaw, '累计回合数');
   const baseTotalTurn = stateTurn ?? currentHud.totalTurn ?? 1;
 
@@ -692,45 +471,18 @@ export function applyTurnSync(
       ? runtimeSessionRef.current + 1
       : currentHud.sessionTurn;
 
-  runtimeSessionRef.current = nextSessionTurn;
-
   const nextHud = mergeHudState(currentHud, input, nextTotalTurn, nextSessionTurn);
+  // Prepare private changes before writing anything, including in local mode.
+  const nextState = stateRaw ? renderState(stateRaw, nextHud, input) : '';
+  if (stateRaw && readBulletNumber(nextState, '累计回合数') !== nextTotalTurn) {
+    throw new Error('存档回合字段异常，未推进。');
+  }
   writeHudState(workspaceRoot, nextHud);
   appendNotesMarkdown(workspaceRoot, input.notes_add);
+  if (nextState) fs.writeFileSync(stateMd, nextState, 'utf8');
+  runtimeSessionRef.current = nextSessionTurn;
 
-  const stateSummary = updateStateMarkdown(workspaceRoot, nextTotalTurn, input);
-  const criticSummary = updateCriticMarkdown(workspaceRoot, nextTotalTurn, input);
-
-  const statLine = STAT_KEYS.map((k) => `${k}${criticSummary.stats[k]}`).join(' ');
-  const readyStr =
-    criticSummary.readyEvents.length > 0
-      ? criticSummary.readyEvents.join('、')
-      : '无';
-  const passiveStr =
-    criticSummary.passiveEvents.length > 0
-      ? `｜常驻：${criticSummary.passiveEvents.join('、')}`
-      : '';
-  const coolingStr =
-    criticSummary.coolingEvents.length > 0
-      ? `｜冷却：${criticSummary.coolingEvents.join('、')}`
-      : '';
-
-  const npcShort =
-    stateSummary.activeNpcLines.length > 0
-      ? stateSummary.activeNpcLines.slice(0, 6).join('\n  - ')
-      : '暂无活跃记录';
-
-  const receipt = [
-    `【GM 精准回执｜总第 ${nextTotalTurn} 回合 · 本窗第 ${nextSessionTurn} 轮】`,
-    `- 时地钱：${nextHud.time}｜${nextHud.weather}｜${nextHud.location}｜盘缠：${nextHud.money}`,
-    stateSummary.bodyState ? `- 身体：${stateSummary.bodyState}` : '',
-    `- 六维暗值：${statLine}`,
-    `- 阈值就绪：${readyStr}${passiveStr}${coolingStr}`,
-    `- 当前活跃 NPC：\n  - ${npcShort}`,
-  ]
-    .filter(Boolean)
-    .join('\n');
-
+  const receipt = `已同步｜总第 ${nextTotalTurn} 回合 · 本窗第 ${nextSessionTurn} 轮｜${nextHud.time} · ${nextHud.location}`;
   return { hud: nextHud, receipt, mutated: true };
 }
 
@@ -742,7 +494,7 @@ export function loadGmContext(
   const paths = resolvePaths(workspaceRoot);
   const chunks: string[] = [];
 
-  if (opts.reset_session_turn) {
+  if (opts.reset_session_turn && !opts.focus?.trim()) {
     runtimeSessionRef.current = 0;
     const hud = readHudState(workspaceRoot);
     hud.sessionTurn = 0;
@@ -750,34 +502,43 @@ export function loadGmContext(
     writeHudState(workspaceRoot, hud);
   }
 
-  if (fs.existsSync(paths.stateMd)) {
-    chunks.push('=== .gm_secret/state.md ===\n' + fs.readFileSync(paths.stateMd, 'utf8').trim());
-  } else {
-    chunks.push('=== .gm_secret/state.md ===\n（尚未创建存档，可能处于新开局阶段）');
-  }
-
-  if (fs.existsSync(paths.criticMd)) {
-    const criticRaw = fs.readFileSync(paths.criticMd, 'utf8');
-    if (opts.include_full_critic) {
-      chunks.push('=== .gm_secret/critic_state.md（全文） ===\n' + criticRaw.trim());
-    } else {
-      const head = criticRaw.split(/\r?\n/).slice(0, 22).join('\n');
-      chunks.push('=== .gm_secret/critic_state.md（头部统计） ===\n' + head);
+  const read = (file: string) => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : '';
+  const state = read(paths.stateMd);
+  const focus = opts.focus?.trim();
+  if (focus) {
+    // Literal lookup only. Do not echo an entire campaign for a single name.
+    for (const file of [paths.stateMd, paths.npcsMd, paths.worldMd, paths.notesMd]) {
+      const hits: string[] = [];
+      let section = '';
+      const source = file === paths.stateMd ? state : read(file);
+      for (const line of source.split(/\r?\n/)) {
+        if (/^#{1,3} /.test(line)) section = line;
+        if (line.includes(focus) || section.includes(focus)) {
+          if (line.trim()) hits.push(line);
+        }
+      }
+      if (hits.length) {
+        const excerpt = hits.slice(-6).join('\n');
+        chunks.push(path.basename(file) + '\n' + (excerpt.length > 850 ? '…' : '') + excerpt.slice(-850));
+      }
     }
-  }
-
-  if (opts.include_world && fs.existsSync(paths.worldMd)) {
-    chunks.push('=== .gm_secret/world_bible.md ===\n' + fs.readFileSync(paths.worldMd, 'utf8').trim());
-  }
-  if (opts.include_npcs && fs.existsSync(paths.npcsMd)) {
-    chunks.push('=== .gm_secret/npcs.md ===\n' + fs.readFileSync(paths.npcsMd, 'utf8').trim());
+    return chunks.join('\n\n') || '无对应条目。';
   }
 
   const hud = readHudState(workspaceRoot);
-  chunks.push(
-    `=== HUD 计数 ===\n总回合：${hud.totalTurn}｜本窗轮数：${hud.sessionTurn}｜最近更新：${hud.updatedAt}`
-  );
-
+  chunks.push('=== .gm_secret/state.md ===\n' +
+    (state ? (opts.include_history ? state : hotState(state)) : '（尚未创建存档）'));
+  if (hud.notes.length) {
+    chunks.push('近期亲历（新到旧）\n' + hud.notes.slice(0, 3).map(n =>
+      [n.day, n.kind === 'rumor' ? '传闻' : '', n.label, n.text].filter(Boolean).join('·')
+    ).join('\n'));
+  }
+  if (opts.include_full_critic && fs.existsSync(paths.criticMd)) {
+    chunks.push('=== 旧版评委归档 ===\n' + read(paths.criticMd));
+  }
+  if (opts.include_world) chunks.push('=== world_bible.md ===\n' + read(paths.worldMd));
+  if (opts.include_npcs) chunks.push('=== npcs.md ===\n' + read(paths.npcsMd));
+  chunks.push(`总回合：${readBulletNumber(state, '累计回合数') ?? hud.totalTurn}｜本窗：${hud.sessionTurn}`);
   return chunks.join('\n\n');
 }
 
@@ -786,7 +547,6 @@ export function resetHud(
   input: ResetHudInput,
   runtimeSessionRef: { current: number }
 ): HudState {
-  runtimeSessionRef.current = 1;
   const fresh: HudState = {
     version: 1,
     playerName: input.player_name ?? '无名旅人',
@@ -804,6 +564,9 @@ export function resetHud(
     places: input.places ?? [],
     updatedAt: new Date().toISOString(),
   };
-  writeHudState(workspaceRoot, fresh);
+  if (!input.genesis) throw new Error('开局缺少 genesis，未修改存档。');
+  fresh.notes = fresh.notes.map(n => ({ ...n, turn: 1 })).reverse();
+  startCampaign(workspaceRoot, input.genesis, fresh);
+  runtimeSessionRef.current = 1;
   return fresh;
 }
